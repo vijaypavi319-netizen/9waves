@@ -10,7 +10,7 @@
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg) center/cover fixed no-repeat;min-height:100vh}
 header{background:var(--theme);color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px}
 header h1{margin:0;font-size:1.3rem;cursor:pointer;user-select:none}header small{opacity:.85}
-.btn{border:0;border-radius:12px;padding:10px 16px;font-weight:700;cursor:pointer;background:var(--theme);color:#fff;font-size:.95rem}
+.btn{border:0;border-radius:12px;padding:10px 16px;font-weight:700;cursor:pointer;background:var(--theme);color:#fff;font-size:.95rem;display:inline-block}
 .btn.alt{background:#eee;color:var(--ink)}.btn.dark{background:#111827}.btn.go{background:#e8590c}.btn.del{background:#b42318}.btn.ok{background:#15803d}
 .hero{background:linear-gradient(135deg,var(--theme),#f59f0b);color:#fff;padding:26px 18px 56px;border-radius:0 0 40px 40px}
 .hero h2{margin:0 0 8px;font-size:1.8rem}.hero p{margin:0;opacity:.95}
@@ -35,12 +35,12 @@ input,select,textarea{width:100%;padding:12px;border:1px solid #ddd;border-radiu
 .payamt{font-size:1.6rem;font-weight:800;color:#e8590c;margin:0}
 .steps{text-align:left;margin:8px 0;padding-left:20px;line-height:1.6}
 .slider{overflow:hidden;border-radius:20px}
-.track{display:flex;transition:transform .5s ease;touch-action:pan-y}
+.track{display:flex;transition:transform .35s ease;touch-action:pan-y}
 .slide{flex:0 0 100%;min-width:0;padding:0 2px}
 .slide .card{margin-bottom:8px}
 .prog{height:5px;background:#e5e7eb;border-radius:5px;overflow:hidden;margin:8px 0}
 .prog i{display:block;height:100%;width:0;background:var(--theme)}
-.prog i.run{animation:fill var(--d,4s) linear forwards}
+.prog i.run{animation:fill var(--d,2.5s) linear forwards}
 @keyframes fill{from{width:0}to{width:100%}}
 .navrow{display:flex;justify-content:space-between;align-items:center;margin:4px 0}
 .navrow .btn{padding:8px 18px;font-size:1.2rem}
@@ -78,8 +78,8 @@ input,select,textarea{width:100%;padding:12px;border:1px solid #ddd;border-radiu
 var ADMIN_PIN = "9waves";            // CHANGE THIS
 var UPI_ID = "8884275689@axl";
 var PAYEE_NAME = "PAVITHRA H R";
-var SLIDE_SECONDS = 4;               // seconds per slide
-var RESUME_SECONDS = 6;              // wait after a tap/swipe before auto-slide resumes
+var DEFAULT_SLIDE_SECONDS = 2.5;     // can also be changed from the admin panel
+var RESUME_SECONDS = 4;              // wait after a tap/swipe before auto-slide resumes
 var FIREBASE_CONFIG = { databaseURL: "https://waves-restaurant-default-rtdb.firebaseio.com" };
 
 /* ====== STATE ====== */
@@ -93,6 +93,7 @@ var cart = load("w9_cart"), myOrders = load("w9_orders");
 function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
 function esc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 function toast(m){ var t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(function(){ t.style.display = "none"; }, 2200); }
+function slideSecs(){ var s = Number(settings.speed); return s >= 1 && s <= 30 ? s : DEFAULT_SLIDE_SECONDS; }
 
 /* ====== FIREBASE ====== */
 firebase.initializeApp(FIREBASE_CONFIG);
@@ -168,7 +169,7 @@ function restartProgress(){
   if (!el) return;
   el.classList.remove("run");
   void el.offsetWidth;
-  el.style.setProperty("--d", SLIDE_SECONDS + "s");
+  el.style.setProperty("--d", slideSecs() + "s");
   if (canAuto()) el.classList.add("run");
 }
 function setSlide(i){
@@ -194,8 +195,8 @@ setInterval(function(){
   }
   var p2 = document.getElementById("progbar");
   if (p2 && !p2.classList.contains("run")) restartProgress();
-  if (Date.now() - lastChange >= SLIDE_SECONDS * 1000) setSlide(idx + 1);
-}, 300);
+  if (Date.now() - lastChange >= slideSecs() * 1000) setSlide(idx + 1);
+}, 250);
 
 var touchX = null;
 document.addEventListener("touchstart", function(e){
@@ -244,6 +245,7 @@ function adminPanel(){
     "<div class='row'><b>Theme Color:</b><input type='color' id='themeColor' value='" + esc(settings.theme || "#6b4049") + "' style='width:70px'>" +
     "<button class='btn' data-act='applyTheme'>Apply</button><button class='btn alt' data-act='resetTheme'>Reset</button></div>" +
     "<p><b>🖼️ Background photo:</b><input type='file' accept='image/*' id='bgFile'></p>" +
+    "<p><b>⏱️ Slide speed (seconds per dish):</b></p><div class='inline'><input type='number' id='speedIn' min='1' max='30' step='0.5' value='" + slideSecs() + "'><button class='btn' data-act='saveSpeed'>Save</button></div><hr>" +
     "<p><b>📲 Your own PhonePe/GPay QR photo (recommended):</b><br><small>In PhonePe tap your profile → My QR, screenshot it and upload here. If you skip this, a QR is made from " + esc(UPI_ID) + "</small>" +
     "<input type='file' accept='image/*' id='qrFile'>" + (settings.qr ? "<button class='btn del' data-act='delQr'>Remove uploaded QR</button>" : "") + "</p><hr>" +
     "<h3>🪧 Stall QR (opens this website)</h3><p><small>Take a screenshot of this QR and stick it at your stall.</small></p>" +
@@ -251,18 +253,22 @@ function adminPanel(){
     "<h3>+ Add New Dish</h3>" +
     "<input id='dName' placeholder='Dish Name'><input id='dCat' placeholder='Category (Savory/Dessert/Beverage)'>" +
     "<input id='dPrice' type='number' placeholder='Price ₹'><textarea id='dDesc' rows='2' placeholder='Description'></textarea>" +
-    "<input type='file' accept='image/*' id='dImg'><button class='btn go' style='width:100%;margin-top:8px' data-act='addDish'>Add Dish</button></div>";
+    "<input type='file' accept='image/*' id='dImg'><button class='btn go' style='width:100%;margin-top:8px' data-act='addDish'>Add Dish</button><hr>" +
+    "<h3>📋 Add many dishes at once</h3><p><small>One dish per line: Name, Price, Category, Description<br>Example: Sev Bhaji, 80, Savory, Crunchy sev with spicy bhaji<br>Then use the 📷 Photo button on each dish.</small></p>" +
+    "<textarea id='bulkText' rows='6' placeholder='Sev Bhaji, 80, Savory&#10;Kalsri, 60, Savory&#10;Falooda, 90, Dessert'></textarea>" +
+    "<button class='btn go' style='width:100%;margin-top:8px' data-act='bulkAdd'>Add all dishes</button></div>";
 }
 
 function dishCard(id){
   var d = menu[id], rv = reviews[id] ? Object.keys(reviews[id]).map(function(k){ return reviews[id][k]; }) : [];
   var avg = rv.length ? (rv.reduce(function(s,r){ return s + r.stars; }, 0) / rv.length).toFixed(1) : "New";
+  var adm = isAdmin ? "<div style='margin-top:8px'><label class='btn alt'>📷 Photo<input type='file' accept='image/*' data-photo='" + id + "' style='display:none'></label> " +
+    "<button class='btn del' data-act='delDish' data-id='" + id + "'>Delete</button></div>" : "";
   return "<div class='card'>" + (d.img ? "<img class='dish' src='" + d.img + "' alt='" + esc(d.name) + "'>" : "<div class='noimg'>🍴</div>") +
     "<div class='row' style='margin-top:10px'><span class='cat'>" + esc(d.cat) + "</span><span class='price'>₹" + esc(d.price) + "</span></div>" +
     "<h3 style='margin:4px 0'>" + esc(d.name) + "</h3><p class='desc'>" + esc(d.desc) + "</p>" +
     "<div class='row'><b style='color:#e8590c'>⭐ " + avg + " (" + rv.length + ")</b>" +
-    "<span>" + (isAdmin ? "<button class='btn del' data-act='delDish' data-id='" + id + "'>Delete</button> " : "") +
-    "<button class='btn go' data-act='addCart' data-id='" + id + "'>+ Add</button></span></div>" +
+    "<span><button class='btn go' data-act='addCart' data-id='" + id + "'>+ Add</button></span></div>" + adm +
     "<div class='inline' style='margin-top:10px'><select id='st_" + id + "'><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select>" +
     "<input id='rv_" + id + "' placeholder='Add review...'><button class='btn dark' data-act='postReview' data-id='" + id + "'>Post</button></div></div>";
 }
@@ -270,7 +276,7 @@ function dishCard(id){
 function menuHTML(){
   var ids = Object.keys(menu);
   if (!ids.length) return "<div class='empty'>No dishes yet.</div>";
-  var top = "<div class='row' style='margin-bottom:8px'><b>🍽️ Our Menu</b><span>" +
+  var top = "<div class='row' style='margin-bottom:8px'><b>🍽️ Our Menu (" + ids.length + ")</b><span>" +
     (viewMode === "slides" ? "<button class='btn alt' id='playBtn' data-act='togglePlay'>" + (autoplay ? "⏸ Pause" : "▶ Play") + "</button> " : "") +
     "<button class='btn alt' data-act='toggleView'>" + (viewMode === "slides" ? "Show list" : "Show slides") + "</button></span></div>";
   if (viewMode === "list") return top + ids.map(dishCard).join("");
@@ -331,6 +337,11 @@ function orderCard(id, kitchen){
 var actions = {
   applyTheme: function(){ db.ref("settings/theme").set(document.getElementById("themeColor").value); toast("Theme applied"); },
   resetTheme: function(){ db.ref("settings/theme").set("#6b4049"); db.ref("settings/bg").remove(); toast("Theme reset"); },
+  saveSpeed: function(){
+    var s = Number(val("speedIn"));
+    if (!(s >= 1 && s <= 30)) return toast("Enter 1 to 30 seconds");
+    db.ref("settings/speed").set(s); toast("Speed saved: " + s + "s");
+  },
   delQr: function(){ db.ref("settings/qr").remove(); toast("Uploaded QR removed"); },
   copyUpi: function(){ copyText(UPI_ID, "UPI ID copied"); },
   copyAmt: function(){ copyText(String(cartTotal()), "Amount copied"); },
@@ -356,6 +367,17 @@ var actions = {
       document.getElementById("dImg").value = "";
     };
     f ? compress(f, 700, 0.7, push) : push("");
+  },
+  bulkAdd: function(){
+    var lines = (document.getElementById("bulkText").value || "").split("\n"), n = 0;
+    lines.forEach(function(line){
+      var p = line.split(","), name = (p[0] || "").trim(), price = Number((p[1] || "").trim());
+      if (!name || !(price > 0)) return;
+      db.ref("menu").push({name:name, price:price, cat:(p[2] || "").trim() || "Savory", desc:p.slice(3).join(",").trim(), img:""});
+      n++;
+    });
+    if (!n) return toast("Use format: Name, Price, Category");
+    document.getElementById("bulkText").value = ""; toast(n + " dishes added");
   },
   delDish: function(el){ if (confirm("Delete this dish?")) db.ref("menu/" + el.dataset.id).remove(); },
   addCart: function(el){
@@ -397,6 +419,11 @@ document.addEventListener("change", function(e){
   if (e.target.tagName === "SELECT") e.target.blur();
   var f = e.target.files && e.target.files[0];
   if (!f) return;
+  if (e.target.dataset && e.target.dataset.photo){
+    var did = e.target.dataset.photo;
+    compress(f, 700, 0.7, function(d){ db.ref("menu/" + did + "/img").set(d); toast("Photo updated"); });
+    return;
+  }
   if (e.target.id === "bgFile") compress(f, 1000, 0.6, function(d){ db.ref("settings/bg").set(d); toast("Background updated"); });
   if (e.target.id === "qrFile") compress(f, 600, 0.8, function(d){ db.ref("settings/qr").set(d); toast("QR updated"); });
 });
