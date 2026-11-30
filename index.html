@@ -35,9 +35,13 @@ input,select,textarea{width:100%;padding:12px;border:1px solid #ddd;border-radiu
 .payamt{font-size:1.6rem;font-weight:800;color:#e8590c;margin:0}
 .steps{text-align:left;margin:8px 0;padding-left:20px;line-height:1.6}
 .slider{overflow:hidden;border-radius:20px}
-.track{display:flex;transition:transform .45s ease;touch-action:pan-y}
+.track{display:flex;transition:transform .5s ease;touch-action:pan-y}
 .slide{flex:0 0 100%;min-width:0;padding:0 2px}
 .slide .card{margin-bottom:8px}
+.prog{height:5px;background:#e5e7eb;border-radius:5px;overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;width:0;background:var(--theme)}
+.prog i.run{animation:fill var(--d,4s) linear forwards}
+@keyframes fill{from{width:0}to{width:100%}}
 .navrow{display:flex;justify-content:space-between;align-items:center;margin:4px 0}
 .navrow .btn{padding:8px 18px;font-size:1.2rem}
 .dots{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin:6px 0 16px}
@@ -75,11 +79,13 @@ var ADMIN_PIN = "9waves";            // CHANGE THIS
 var UPI_ID = "8884275689@axl";
 var PAYEE_NAME = "PAVITHRA H R";
 var SLIDE_SECONDS = 4;               // seconds per slide
+var RESUME_SECONDS = 6;              // wait after a tap/swipe before auto-slide resumes
 var FIREBASE_CONFIG = { databaseURL: "https://waves-restaurant-default-rtdb.firebaseio.com" };
 
 /* ====== STATE ====== */
 var menu = {}, orders = {}, settings = {}, reviews = {};
-var tab = "menu", viewMode = "slides", idx = 0, pauseUntil = 0;
+var tab = "menu", viewMode = "slides", idx = 0;
+var autoplay = true, pauseUntil = 0, touching = false, lastChange = Date.now();
 var isAdmin = false;
 try { isAdmin = sessionStorage.getItem("isAdmin") === "1"; } catch(e){}
 function load(k){ try { var v = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(v) ? v : []; } catch(e){ return []; } }
@@ -145,34 +151,64 @@ function copyText(t, msg){ try { navigator.clipboard.writeText(t); toast(msg); }
 function cartTotal(){ return cart.reduce(function(s,c){ return s + Number(c.price) * c.qty; }, 0); }
 function cartCount(){ return cart.reduce(function(s,c){ return s + c.qty; }, 0); }
 
-/* ====== SLIDER ====== */
+/* ====== AUTO SLIDER ====== */
+function isTyping(){
+  var a = document.activeElement;
+  if (!a) return false;
+  if (a.tagName === "TEXTAREA") return true;
+  return a.tagName === "INPUT" && a.type !== "file" && a.type !== "color" && a.value !== "";
+}
+function canAuto(){
+  return tab === "menu" && viewMode === "slides" && autoplay && !touching &&
+         !document.hidden && Date.now() >= pauseUntil && !isTyping() &&
+         Object.keys(menu).length > 1 && !!document.getElementById("track");
+}
+function restartProgress(){
+  var el = document.getElementById("progbar");
+  if (!el) return;
+  el.classList.remove("run");
+  void el.offsetWidth;
+  el.style.setProperty("--d", SLIDE_SECONDS + "s");
+  if (canAuto()) el.classList.add("run");
+}
 function setSlide(i){
   var n = Object.keys(menu).length; if (!n) return;
   idx = ((i % n) + n) % n;
+  lastChange = Date.now();
   var t = document.getElementById("track");
   if (t) t.style.transform = "translateX(-" + (idx * 100) + "%)";
   var ds = document.querySelectorAll(".dot");
   for (var j = 0; j < ds.length; j++) ds[j].className = "dot" + (j === idx ? " on" : "");
   var c = document.getElementById("slideCount");
   if (c) c.textContent = (idx + 1) + " / " + n;
+  restartProgress();
 }
-function pauseSlides(){ pauseUntil = Date.now() + 10000; }
+function pauseSlides(){ pauseUntil = Date.now() + RESUME_SECONDS * 1000; lastChange = Date.now(); restartProgress(); }
+
 setInterval(function(){
-  if (tab !== "menu" || viewMode !== "slides" || Date.now() < pauseUntil) return;
-  var a = document.activeElement;
-  if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT")) return;
-  if (Object.keys(menu).length > 1) setSlide(idx + 1);
-}, SLIDE_SECONDS * 1000);
+  if (!canAuto()){
+    lastChange = Date.now();
+    var p = document.getElementById("progbar");
+    if (p && p.classList.contains("run")) p.classList.remove("run");
+    return;
+  }
+  var p2 = document.getElementById("progbar");
+  if (p2 && !p2.classList.contains("run")) restartProgress();
+  if (Date.now() - lastChange >= SLIDE_SECONDS * 1000) setSlide(idx + 1);
+}, 300);
 
 var touchX = null;
 document.addEventListener("touchstart", function(e){
-  if (e.target.closest && e.target.closest("#track")) touchX = e.touches[0].clientX; else touchX = null;
+  if (e.target.closest && e.target.closest("#slider")){ touching = true; touchX = e.touches[0].clientX; }
 }, {passive:true});
 document.addEventListener("touchend", function(e){
-  if (touchX === null) return;
+  if (!touching) return;
+  touching = false;
   var dx = e.changedTouches[0].clientX - touchX; touchX = null;
-  if (Math.abs(dx) > 50){ pauseSlides(); setSlide(dx < 0 ? idx + 1 : idx - 1); }
+  pauseSlides();
+  if (Math.abs(dx) > 50) setSlide(dx < 0 ? idx + 1 : idx - 1);
 }, {passive:true});
+document.addEventListener("touchcancel", function(){ touching = false; touchX = null; }, {passive:true});
 
 /* ====== RENDER ====== */
 function renderTabs(){
@@ -199,6 +235,8 @@ function render(){
   else if (tab === "orders") v.innerHTML = ordersHTML();
   else if (tab === "kitchen" && isAdmin) v.innerHTML = kitchenHTML();
   makeQRs();
+  lastChange = Date.now();
+  restartProgress();
 }
 
 function adminPanel(){
@@ -232,10 +270,13 @@ function dishCard(id){
 function menuHTML(){
   var ids = Object.keys(menu);
   if (!ids.length) return "<div class='empty'>No dishes yet.</div>";
-  var toggle = "<div class='row' style='margin-bottom:8px'><b>🍽️ Our Menu</b><button class='btn alt' data-act='toggleView'>" + (viewMode === "slides" ? "Show list" : "Show slides") + "</button></div>";
-  if (viewMode === "list") return toggle + ids.map(dishCard).join("");
-  return toggle + "<div class='slider'><div class='track' id='track' style='transform:translateX(-" + (idx * 100) + "%)'>" +
+  var top = "<div class='row' style='margin-bottom:8px'><b>🍽️ Our Menu</b><span>" +
+    (viewMode === "slides" ? "<button class='btn alt' id='playBtn' data-act='togglePlay'>" + (autoplay ? "⏸ Pause" : "▶ Play") + "</button> " : "") +
+    "<button class='btn alt' data-act='toggleView'>" + (viewMode === "slides" ? "Show list" : "Show slides") + "</button></span></div>";
+  if (viewMode === "list") return top + ids.map(dishCard).join("");
+  return top + "<div class='slider' id='slider'><div class='track' id='track' style='transform:translateX(-" + (idx * 100) + "%)'>" +
     ids.map(function(id){ return "<div class='slide'>" + dishCard(id) + "</div>"; }).join("") + "</div></div>" +
+    "<div class='prog'><i id='progbar'></i></div>" +
     "<div class='navrow'><button class='btn alt' data-act='prevSlide'>‹</button><b id='slideCount'>" + (idx + 1) + " / " + ids.length + "</b><button class='btn alt' data-act='nextSlide'>›</button></div>" +
     "<div class='dots'>" + ids.map(function(id, i){ return "<button class='dot" + (i === idx ? " on" : "") + "' data-act='goSlide' data-i='" + i + "' aria-label='Dish " + (i + 1) + "'></button>"; }).join("") + "</div>";
 }
@@ -293,9 +334,15 @@ var actions = {
   delQr: function(){ db.ref("settings/qr").remove(); toast("Uploaded QR removed"); },
   copyUpi: function(){ copyText(UPI_ID, "UPI ID copied"); },
   copyAmt: function(){ copyText(String(cartTotal()), "Amount copied"); },
-  nextSlide: function(){ pauseSlides(); setSlide(idx + 1); },
-  prevSlide: function(){ pauseSlides(); setSlide(idx - 1); },
-  goSlide: function(el){ pauseSlides(); setSlide(Number(el.dataset.i)); },
+  nextSlide: function(){ setSlide(idx + 1); pauseSlides(); },
+  prevSlide: function(){ setSlide(idx - 1); pauseSlides(); },
+  goSlide: function(el){ setSlide(Number(el.dataset.i)); pauseSlides(); },
+  togglePlay: function(){
+    autoplay = !autoplay; lastChange = Date.now();
+    var b = document.getElementById("playBtn"); if (b) b.textContent = autoplay ? "⏸ Pause" : "▶ Play";
+    restartProgress();
+    toast(autoplay ? "Auto-slide on" : "Auto-slide paused");
+  },
   toggleView: function(){ viewMode = viewMode === "slides" ? "list" : "slides"; render(); },
   openCart: function(){ tab = "cart"; render(); window.scrollTo(0, 0); },
   addDish: function(){
@@ -312,17 +359,16 @@ var actions = {
   },
   delDish: function(el){ if (confirm("Delete this dish?")) db.ref("menu/" + el.dataset.id).remove(); },
   addCart: function(el){
-    pauseSlides();
     var id = el.dataset.id, d = menu[id], f = cart.filter(function(c){ return c.id === id; })[0];
     if (!d) return;
     if (f) f.qty++; else cart.push({id:id, name:d.name, price:d.price, qty:1});
-    save("w9_cart", cart); renderTabs(); toast("Added to cart");
+    save("w9_cart", cart); renderTabs(); toast("Added to cart"); pauseSlides();
   },
   rmCart: function(el){ cart.splice(Number(el.dataset.i), 1); save("w9_cart", cart); render(); },
   postReview: function(el){
-    var id = el.dataset.id, txt = document.getElementById("rv_" + id).value.trim();
+    var id = el.dataset.id, inp = document.getElementById("rv_" + id), txt = inp.value.trim();
     db.ref("reviews/" + id).push({stars:Number(document.getElementById("st_" + id).value), text:txt, ts:Date.now()});
-    document.getElementById("rv_" + id).value = ""; toast("Review posted");
+    inp.value = ""; inp.blur(); toast("Review posted"); pauseSlides();
   },
   placeOrder: function(){
     var name = val("cName"), table = val("cTable");
@@ -348,6 +394,7 @@ document.addEventListener("click", function(e){
 });
 
 document.addEventListener("change", function(e){
+  if (e.target.tagName === "SELECT") e.target.blur();
   var f = e.target.files && e.target.files[0];
   if (!f) return;
   if (e.target.id === "bgFile") compress(f, 1000, 0.6, function(d){ db.ref("settings/bg").set(d); toast("Background updated"); });
